@@ -20,3 +20,7 @@ Functions in this library were mostly implemented according to:
 * Wijffelaars, M., Vliegen, R., van Wijk, J., van der Linden, E-J. (2008). [Generating Color Palettes using Intuitive Parameters](https://dl.acm.org/doi/10.1111/j.1467-8659.2008.01203.x)
 
 * Georg A. Klein [Industrial Color Physics](http://books.google.com/books?id=WsKOAVCrLnwC). Springer Series in Optical Sciences, 2010. ISSN 0342-4111, ISBN 978-1-4419-1197-1.
+
+* Li, C., Li, Z., Wang, Z., Xu, Y., Luo, M. R., Cui, G., Melgosa, M., Brill, M. H., and Pointer, M. (2017). [Comprehensive color solutions: CAM16, CAT16, and CAM16-UCS](https://doi.org/10.1002/col.22131). Color Research & Application, 42(6), 703–718. doi:10.1002/col.22131
+
+* Li, M. and Luo, M. R. (2024). [Simple color appearance model (sCAM) based on simple uniform color space (sUCS)](https://doi.org/10.1364/OE.510196). Optics Express, 32(3), 3100. doi:10.1364/OE.510196

@@ -208,6 +208,7 @@ end
 # indirect conversion to RGB should be rejected.
 cnvt(::Type{CV}, c::Union{LMS, xyY}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
 cnvt(::Type{CV}, c::Union{Lab, Luv, Oklab, LCHab, LCHuv, Oklch}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
+cnvt(::Type{CV}, c::Union{CAM16UCS, LCHcam16ucs, sUCS, LCHsucs}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
 cnvt(::Type{CV}, c::Union{DIN99d, DIN99o, DIN99}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
 @noinline function cnvt(::Type{CV}, @nospecialize(c::Color)) where {CV<:AbstractRGB}
     error("No conversion of ", c, " to ", CV, " has been defined")
@@ -416,6 +417,50 @@ end
 
 cnvt(::Type{XYZ{T}}, c::Oklch) where {T} = cnvt(XYZ{T}, cnvt(Oklab{T}, c))
 
+
+function cnvt(::Type{XYZ{T}}, c::CAM16UCS) where T
+    F = promote_type(T, eltype(c), Float32)
+    vc = CAM16_VC
+    jp, ap, bp = F(c.l), F(c.a), F(c.b)
+    jp <= zero(F) && return XYZ{T}(zero(T), zero(T), zero(T))
+
+    # CAM16-UCS --> CAM16
+    mp = hypot(ap, bp)
+    cos_h, sin_h = mp > zero(F) ? (ap / mp, bp / mp) : (oneunit(F), zero(F))
+    j = jp / max(muladd(F(-0.007), jp, F(1.7)), F(1e-3))
+    m = expm1(F(0.0228) * mp) / F(0.0228)
+
+    # CAM16 --> post-adaptation cone responses
+    a_rel = (j / 100)^F(1 / vc.cz) # A / A_w
+    alpha = m / (F(vc.f_m) * (j / 100)^F(0.5))
+    rt = (F(vc.f_n) / alpha)^F(1 / 0.9) # 1 / t
+    et = cam16_eccentricity(cos_h, sin_h)
+    p2 = muladd(a_rel, F(vc.p2_w), F(0.305))
+    # The denominator is positive for real colors.
+    d = muladd(F(23 * vc.p1) * et, rt, muladd(F(11), cos_h, F(108) * sin_h))
+    r = 23 * p2 / max(d, F(1e-3))
+    a, b = r * cos_h, r * sin_h
+    ra = muladd(F(460), p2, muladd(F(451), a, F( 288) * b)) / 1403
+    ga = muladd(F(460), p2, muladd(F(-891), a, F(-261) * b)) / 1403
+    ba = muladd(F(460), p2, muladd(F(-220), a, F(-6300) * b)) / 1403
+
+    # `ra`, `ga` and `ba` include the offset of 0.1.
+    o = F(0.1)
+    rgb = RGB(cam16_expand(ra - o), cam16_expand(ga - o), cam16_expand(ba - o))
+    cam16_rgb_to_xyz(XYZ{T}, rgb)
+end
+
+cnvt(::Type{XYZ{T}}, c::LCHcam16ucs) where {T} = cnvt(XYZ{T}, cnvt(CAM16UCS{T}, c))
+
+
+function cnvt(::Type{XYZ{T}}, c::sUCS) where T
+    lmsp = @mul3x3 LMS{T} M_SUCSLMSP2SUCS_INV c.l c.a c.b
+    @mul3x3 XYZ{T} M_XYZ2SUCSLMS_INV spow(lmsp.l, 1 / 0.43) spow(lmsp.m, 1 / 0.43) spow(lmsp.s, 1 / 0.43)
+end
+
+cnvt(::Type{XYZ{T}}, c::LCHsucs) where {T} = cnvt(XYZ{T}, cnvt(sUCS{T}, c))
+
+
 cnvt(::Type{XYZ{T}}, c::Union{LCHab, DIN99, DIN99o}) where {T} = cnvt(XYZ{T}, cnvt(Lab{T}, c))
 cnvt(::Type{XYZ{T}}, c::LCHuv) where {T} = cnvt(XYZ{T}, cnvt(Luv{T}, c))
 cnvt(::Type{XYZ{T}}, c::Color) where {T} = cnvt(XYZ{T}, convert(RGB{T}, c)::RGB{T})
@@ -617,6 +662,147 @@ function cnvt(::Type{Oklch{T}}, c::Oklab) where T
 end
 
 cnvt(::Type{Oklch{T}}, c::Color) where {T} = cnvt(Oklch{T}, convert(Oklab{T}, c)::Oklab{T})
+
+
+# Everything to CAM16UCS
+# ----------------------
+
+# CAM16 and CAM16-UCS as specified in Li et al. 2017 (https://doi.org/10.1002/col.22131)
+const CAT16 = Mat3x3([ 0.401288 0.650173 -0.051461
+                      -0.250268 1.204414  0.045854
+                      -0.002079 0.048952  0.953127 ])
+
+# Post-adaptation compression and its inverse, without the offset of 0.1.
+# The input `v` is already scaled by the luminance level adaptation factor `F_L`.
+@inline function cam16_compress(v::F) where F
+    p = abs(v)^F(0.42)
+    copysign(400p / (p + F(27.13)), v)
+end
+@inline function cam16_expand(v::F) where F
+    # The response never reaches 400. Limiting the response to half of it
+    # (> 9000 times as bright as the white) prevents imaginary colors from
+    # resulting in NaN or Inf.
+    u = min(abs(v), F(200))
+    copysign((F(27.13) * u / (400 - u))^F(1 / 0.42), v)
+end
+
+# eccentricity factor: (cos(h + 2) + 3.8) / 4
+cam16_eccentricity(cos_h::F, sin_h::F) where {F} =
+    muladd(F(cos(2) / 4), cos_h, muladd(F(-sin(2) / 4), sin_h, F(0.95)))
+
+# Parameters for the viewing conditions recommended for sRGB (IEC 61966-2-1),
+# i.e. an ambient illuminance of 64 lx, a gray background with the relative
+# luminance of 20%, and an average surround.
+const CAM16_VC = let wp = WP_DEFAULT
+    l_a = 64 / 5π # adapting luminance in cd/m^2
+    y_b = 0.2     # relative luminance of the background
+    f, c, n_c = 1.0, 0.69, 1.0 # average surround
+
+    d = f * (1 - exp((-l_a - 42) / 92) / 3.6) # degree of adaptation
+    rgb_w = CAT16 * [wp.x, wp.y, wp.z]
+    k4 = (1 / (5l_a + 1))^4
+    f_l = k4 * l_a + 0.1 * (1 - k4)^2 * cbrt(5l_a) # luminance level adaptation factor
+    m = f_l .* (d * wp.y ./ rgb_w .+ (1 - d)) .* CAT16
+    ra_w, ga_w, ba_w = cam16_compress.(m * [wp.x, wp.y, wp.z])
+    n_cb = 0.725 * y_b^-0.2 # chromatic induction factor
+    (
+        m = m, # XYZ --> adapted RGB, including the scaling by `f_l`
+        p2_w = 2ra_w + ga_w + ba_w / 20, # achromatic response of the white
+        cz = c * (1.48 + sqrt(y_b)),
+        p1 = 50000 / 13 * n_c * n_cb,
+        f_n = (1.64 - 0.29^y_b)^0.73,
+        f_m = f_l^0.25,
+    )
+end
+
+const M_XYZ2CAM16RGB = Mat3x3(CAM16_VC.m)
+
+const M_XYZ2CAM16RGB_INV = Mat3x3(inv(CAM16_VC.m))
+
+xyz_to_cam16_rgb(c::XYZ) = @mul3x3 RGB M_XYZ2CAM16RGB c.x c.y c.z
+cam16_rgb_to_xyz(::Type{XYZ{T}}, c::RGB) where {T} = @mul3x3 XYZ{T} M_XYZ2CAM16RGB_INV c.r c.g c.b
+
+function cnvt(::Type{CAM16UCS{T}}, c::XYZ) where T
+    F = promote_type(T, eltype(c), Float32)
+    vc = CAM16_VC
+    rgb = xyz_to_cam16_rgb(c)
+    ra, ga, ba = cam16_compress(F(rgb.r)), cam16_compress(F(rgb.g)), cam16_compress(F(rgb.b))
+
+    # opponent color dimensions
+    a = (11ra - 12ga + ba) / 11
+    b = (ra + ga - 2ba) / 9
+    r = hypot(a, b)
+    cos_h, sin_h = r > zero(F) ? (a / r, b / r) : (oneunit(F), zero(F))
+
+    # CAM16 lightness and colorfulness
+    # Their bases are positive for real colors.
+    a_rel = max(2ra + ga + ba / 20, zero(F)) / F(vc.p2_w) # A / A_w
+    j = 100 * a_rel^F(vc.cz)
+    et = cam16_eccentricity(cos_h, sin_h)
+    t = max(F(vc.p1) * et * r / (ra + ga + F(1.05) * ba + F(0.305)), zero(F))
+    m = t^F(0.9) * F(vc.f_n) * a_rel^F(vc.cz / 2) * F(vc.f_m)
+
+    # CAM16 --> CAM16-UCS
+    jp = F(1.7) * j / muladd(F(0.007), j, oneunit(F))
+    mp = log1p(F(0.0228) * m) / F(0.0228)
+    CAM16UCS{T}(jp, mp * cos_h, mp * sin_h)
+end
+
+function cnvt(::Type{CAM16UCS{T}}, c::LCHcam16ucs) where T
+    CAM16UCS{T}(c.l, polar_to_cartesian(c.c, c.h)...)
+end
+
+cnvt(::Type{CAM16UCS{T}}, c::Color) where {T} = cnvt(CAM16UCS{T}, convert(XYZ{T}, c)::XYZ{T})
+
+
+# Everything to LCHcam16ucs
+# -------------------------
+
+function cnvt(::Type{LCHcam16ucs{T}}, c::CAM16UCS) where T
+    LCHcam16ucs{T}(c.l, chroma(c), hue(c))
+end
+
+cnvt(::Type{LCHcam16ucs{T}}, c::Color) where {T} = cnvt(LCHcam16ucs{T}, convert(CAM16UCS{T}, c)::CAM16UCS{T})
+
+
+# Everything to sUCS
+# ------------------
+
+# Matrices as specified in Li & Luo 2024 (https://doi.org/10.1364/OE.510196)
+const M_XYZ2SUCSLMS = Mat3x3([ 0.4002 0.7075 -0.0807
+                              -0.2280 1.1500  0.0612
+                               0.0    0.0     0.9184 ])
+
+const M_XYZ2SUCSLMS_INV = Mat3x3(inv(Float64.(M_XYZ2SUCSLMS)))
+
+const M_SUCSLMSP2SUCS = Mat3x3([200/3.05  100/3.05   5/3.05
+                                430.0    -470.0     40.0
+                                 49.0      49.0    -98.0 ])
+
+const M_SUCSLMSP2SUCS_INV = Mat3x3(inv(Float64.(M_SUCSLMSP2SUCS)))
+
+function cnvt(::Type{sUCS{T}}, c::XYZ) where T
+    lms = @mul3x3 LMS{T} M_XYZ2SUCSLMS c.x c.y c.z
+    @mul3x3 sUCS{T} M_SUCSLMSP2SUCS spow(lms.l, 0.43) spow(lms.m, 0.43) spow(lms.s, 0.43)
+end
+
+# Note that the chroma is not the radius in the a-b plane.
+function cnvt(::Type{sUCS{T}}, c::LCHsucs) where T
+    r = expm1(oftype(c.c, 0.0252) * c.c) / oftype(c.c, 0.0447)
+    sUCS{T}(c.l, polar_to_cartesian(r, c.h)...)
+end
+
+cnvt(::Type{sUCS{T}}, c::Color) where {T} = cnvt(sUCS{T}, convert(XYZ{T}, c)::XYZ{T})
+
+
+# Everything to LCHsucs
+# ---------------------
+
+function cnvt(::Type{LCHsucs{T}}, c::sUCS) where T
+    LCHsucs{T}(c.l, chroma(c), hue(c))
+end
+
+cnvt(::Type{LCHsucs{T}}, c::Color) where {T} = cnvt(LCHsucs{T}, convert(sUCS{T}, c)::sUCS{T})
 
 
 # Everything to DIN99

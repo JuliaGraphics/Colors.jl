@@ -182,6 +182,19 @@ crosssection(::Type{Oklch}) = crosssection(Oklch, x=(2, "C", 0:0.01:0.4),
                                                   y=(1, "L", 0:1),
                                                   z=(3, "h", 0:360))
 
+crosssection(::Type{CAM16UCS}) = crosssection(CAM16UCS, x=(2, "a'", -50:50),
+                                                        y=(3, "b'", -50:50),
+                                                        z=(1, "J'", 0:100))
+crosssection(::Type{LCHcam16ucs}) = crosssection(LCHcam16ucs, x=(2, "M'", 0:50),
+                                                              y=(1, "J'", 0:100),
+                                                              z=(3, "h", 0:360))
+crosssection(::Type{sUCS}) = crosssection(sUCS, x=(2, "a", -65:65),
+                                                y=(3, "b", -65:65),
+                                                z=(1, "I", 0:100))
+crosssection(::Type{LCHsucs}) = crosssection(LCHsucs, x=(2, "C", 0:60),
+                                                      y=(1, "I", 0:100),
+                                                      z=(3, "h", 0:360))
+
 crosssection(::Type{YIQ}) = crosssection(YIQ, x=(2, "I", -1:1),
                                               y=(3, "Q", -1:1),
                                               z=(1, "Y", 0:1))
