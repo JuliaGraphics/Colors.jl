@@ -204,6 +204,9 @@ using InteractiveUtils # for `subtypes`
 
         @test normalize_hue(ALCHab{Float32}(30, 40, -0.5, 0.6)) === ALCHab{Float32}(30, 40, 359.5, 0.6)
         @test normalize_hue(LCHuvA{Float64}(30, 40, -0.5, 0.6)) === LCHuvA{Float64}(30, 40, 359.5, 0.6)
+
+        @test normalize_hue(LCHcam16ucs{Float32}(30, 40, -0.5)) === LCHcam16ucs{Float32}(30, 40, 359.5)
+        @test normalize_hue(ALCHsucs{Float32}(30, 40, 360.5, 0.6)) === ALCHsucs{Float32}(30, 40, 0.5, 0.6)
     end
 
     @testset "mean_hue" begin
@@ -220,6 +223,12 @@ using InteractiveUtils # for `subtypes`
         @test @inferred(mean_hue(LCHuv(50, 60, 80), LCHuv(90, 0, 70))) === 80.0f0
         @test @inferred(mean_hue(LCHabA(90.0, 0, 70), LCHabA(50, 60, 80))) === 80.0
 
+        @test @inferred(mean_hue(LCHcam16ucs(50, 60, 270), LCHcam16ucs(90, 80, 80))) === 355.0f0
+        @test @inferred(mean_hue(CAM16UCS(50, 0, 10), CAM16UCS(50, 10, -10))) === 22.5f0
+        # The chroma of `sUCS` is not the radius in the a-b plane.
+        @test @inferred(mean_hue(sUCS(50, 0, 10), sUCS(50, 10, -10))) ≈ 22.5f0
+        @test @inferred(mean_hue(sUCSA(50, 0, 0), sUCSA(50, 0, 10))) ≈ 90.0f0
+
         @test_throws Exception mean_hue(RGB(0.1, 0.2, 0.3), RGB(0.4, 0.5, 0.6))
         @test_throws Exception mean_hue(LChab(10, 20, 30), LCHuv(10, 20, 30))
     end
@@ -232,6 +241,14 @@ using InteractiveUtils # for `subtypes`
         @test_throws DomainError Colors.delta_h(LCHab(50, -1f-9, 70), LCHab(50, 60, 70))
         @test @inferred(Colors.delta_h(Lab(50, -10, 10), Lab(50, 10, -10))) ≈ 28.284271f0
         @test @inferred(Colors.delta_h(ALuv(50, 0, 0), ALuv(50, 0, 10))) === 0.0f0
+
+        @test @inferred(Colors.delta_h(CAM16UCS(50, -10, 10), CAM16UCS(50, 10, -10))) ≈ 28.284271f0
+        @testset "$C" for (C, P) in ((CAM16UCS, LCHcam16ucs), (sUCS, LCHsucs))
+            c1, c2 = C(50.0, 40.0, -31.0), C(90.0, -30.0, 41.0)
+            p1, p2 = convert(P, c1), convert(P, c2)
+            @test @inferred(Colors.delta_h(c1, c2)) ≈ Colors.delta_h(p1, p2)
+            @test @inferred(Colors.delta_c(c1, c2)) ≈ p1.c - p2.c
+        end
 
         a, b = Lab(50, 4, 80), Lab(60, 5, 101)
         @test Colors.delta_h(a, b) ≈ -0.04444444f0 atol = 1f-4
