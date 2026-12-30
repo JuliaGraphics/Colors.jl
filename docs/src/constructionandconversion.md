@@ -161,21 +161,10 @@ RGB{N0f8}(0.502, 0.251, 0.749)
 Depending on the source and destination colorspace, this may not be perfectly lossless.
 
 !!! note
-    The coordinates of `CAM16UCS` and `JMhCAM16UCS` depend on viewing conditions.
-    The conversions assume the conditions recommended for sRGB, i.e. the D65
-    whitepoint, an adapting luminance of 64/(5π) ≈ 4 cd/m² (an ambient
-    illuminance of 64 lx), a background with the relative luminance of 20% and an
-    average surround. Since the adaptation to the white is incomplete under these
-    conditions, neutral colors have slightly non-zero `a` and `b` components.
-
-!!! note
-    `CAM16UCS` applies the CAM16-UCS formulas of Li et al. (2017) to CIECAM16, the
-    version of CAM16 standardized in CIE 248:2022. CIECAM16 makes the
-    post-adaptation compression linear for very small and very large cone
-    responses, so that the conversions stay finite and invertible. For colors
-    within the sRGB gamut, the results agree with the original CAM16 except for
-    very dark colors (relative luminance below about 2%), where implementations
-    based on the original CAM16 give different values.
+    `CAM16UCS` applies the CAM16-UCS formulas of Li et al. (2017), not the
+    version of CAM16 standardized in CIECAM16 (CIE 248:2022). Both colorspaces
+    closely agree, except for very dark and very light colors, where they give
+    slightly different values.
 
 ## Transparent - Opaque Conversions
 
