@@ -205,8 +205,8 @@ using InteractiveUtils # for `subtypes`
         @test normalize_hue(ALCHab{Float32}(30, 40, -0.5, 0.6)) === ALCHab{Float32}(30, 40, 359.5, 0.6)
         @test normalize_hue(LCHuvA{Float64}(30, 40, -0.5, 0.6)) === LCHuvA{Float64}(30, 40, 359.5, 0.6)
 
-        @test normalize_hue(LCHcam16ucs{Float32}(30, 40, -0.5)) === LCHcam16ucs{Float32}(30, 40, 359.5)
-        @test normalize_hue(ALCHsucs{Float32}(30, 40, 360.5, 0.6)) === ALCHsucs{Float32}(30, 40, 0.5, 0.6)
+        @test normalize_hue(JMhCAM16UCS{Float32}(30, 40, -0.5)) === JMhCAM16UCS{Float32}(30, 40, 359.5)
+        @test normalize_hue(AIChsUCS{Float32}(30, 40, 360.5, 0.6)) === AIChsUCS{Float32}(30, 40, 0.5, 0.6)
     end
 
     @testset "mean_hue" begin
@@ -223,7 +223,7 @@ using InteractiveUtils # for `subtypes`
         @test @inferred(mean_hue(LCHuv(50, 60, 80), LCHuv(90, 0, 70))) === 80.0f0
         @test @inferred(mean_hue(LCHabA(90.0, 0, 70), LCHabA(50, 60, 80))) === 80.0
 
-        @test @inferred(mean_hue(LCHcam16ucs(50, 60, 270), LCHcam16ucs(90, 80, 80))) === 355.0f0
+        @test @inferred(mean_hue(JMhCAM16UCS(50, 60, 270), JMhCAM16UCS(90, 80, 80))) === 355.0f0
         @test @inferred(mean_hue(CAM16UCS(50, 0, 10), CAM16UCS(50, 10, -10))) === 22.5f0
         # The chroma of `sUCS` is not the radius in the a-b plane.
         @test @inferred(mean_hue(sUCS(50, 0, 10), sUCS(50, 10, -10))) ≈ 22.5f0
@@ -243,11 +243,11 @@ using InteractiveUtils # for `subtypes`
         @test @inferred(Colors.delta_h(ALuv(50, 0, 0), ALuv(50, 0, 10))) === 0.0f0
 
         @test @inferred(Colors.delta_h(CAM16UCS(50, -10, 10), CAM16UCS(50, 10, -10))) ≈ 28.284271f0
-        @testset "$C" for (C, P) in ((CAM16UCS, LCHcam16ucs), (sUCS, LCHsucs))
+        @testset "$C" for (C, P) in ((CAM16UCS, JMhCAM16UCS), (sUCS, IChsUCS))
             c1, c2 = C(50.0, 40.0, -31.0), C(90.0, -30.0, 41.0)
             p1, p2 = convert(P, c1), convert(P, c2)
             @test @inferred(Colors.delta_h(c1, c2)) ≈ Colors.delta_h(p1, p2)
-            @test @inferred(Colors.delta_c(c1, c2)) ≈ p1.c - p2.c
+            @test @inferred(Colors.delta_c(c1, c2)) ≈ comp2(p1) - comp2(p2)
         end
 
         a, b = Lab(50, 4, 80), Lab(60, 5, 101)

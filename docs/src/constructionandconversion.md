@@ -41,19 +41,19 @@ CrossSectionalCharts.crosssection(Oklab) # hide
 ```@example cross
 CrossSectionalCharts.crosssection(Oklch) # hide
 ```
-- `CAM16UCS`, `LCHcam16ucs` and their transparent variants
+- `CAM16UCS`, `JMhCAM16UCS` and their transparent variants
 ```@example cross
 CrossSectionalCharts.crosssection(CAM16UCS) # hide
 ```
 ```@example cross
-CrossSectionalCharts.crosssection(LCHcam16ucs) # hide
+CrossSectionalCharts.crosssection(JMhCAM16UCS) # hide
 ```
-- `sUCS`, `LCHsucs` and their transparent variants
+- `sUCS`, `IChsUCS` and their transparent variants
 ```@example cross
 CrossSectionalCharts.crosssection(sUCS) # hide
 ```
 ```@example cross
-CrossSectionalCharts.crosssection(LCHsucs) # hide
+CrossSectionalCharts.crosssection(IChsUCS) # hide
 ```
 - `DIN99`, `DIN99d`, `DIN99o` and all 6 transparent variants
 
@@ -161,12 +161,21 @@ RGB{N0f8}(0.502, 0.251, 0.749)
 Depending on the source and destination colorspace, this may not be perfectly lossless.
 
 !!! note
-    The coordinates of `CAM16UCS` and `LCHcam16ucs` depend on viewing conditions.
+    The coordinates of `CAM16UCS` and `JMhCAM16UCS` depend on viewing conditions.
     The conversions assume the conditions recommended for sRGB, i.e. the D65
     whitepoint, an adapting luminance of 64/(5π) ≈ 4 cd/m² (an ambient
     illuminance of 64 lx), a background with the relative luminance of 20% and an
     average surround. Since the adaptation to the white is incomplete under these
     conditions, neutral colors have slightly non-zero `a` and `b` components.
+
+!!! note
+    `CAM16UCS` applies the CAM16-UCS formulas of Li et al. (2017) to CIECAM16, the
+    version of CAM16 standardized in CIE 248:2022. CIECAM16 makes the
+    post-adaptation compression linear for very small and very large cone
+    responses, so that the conversions stay finite and invertible. For colors
+    within the sRGB gamut, the results agree with the original CAM16 except for
+    very dark colors (relative luminance below about 2%), where implementations
+    based on the original CAM16 give different values.
 
 ## Transparent - Opaque Conversions
 

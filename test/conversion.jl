@@ -263,11 +263,15 @@ end
     end
 
     # Reference values computed with Colour 0.4.7 (https://www.colour-science.org/),
+    # i.e. `XYZ_to_CIECAM16` and `JMh_CAM16_to_CAM16UCS`,
     # with the viewing conditions for sRGB and the D65 whitepoint of `Colors.WP_D65`
     @testset "CAM16UCS <-> XYZ" begin
         for (xyz, ucs) in (
                 (XYZ(0.20654008, 0.12197225, 0.05136952), CAM16UCS(46.06573617, 31.02084967, 10.95700456)),
-                (Colors.WP_D65,                           CAM16UCS(100.00000000, -1.89756156, -1.07281727)))
+                (Colors.WP_D65,                           CAM16UCS(100.00000000, -1.89756156, -1.07281727)),
+                # near black, where CIECAM16 differs from the original CAM16
+                # (the latter gives CAM16UCS(4.70011589, 5.88384129, 2.24313931))
+                (XYZ(0.002, 0.0015, 0.001),               CAM16UCS(  3.27399651, 10.40409803,  3.47186026)))
             @test convert(CAM16UCS, xyz) ≈ ucs atol=1e-6
             @test convert(XYZ, ucs) ≈ xyz atol=1e-6
             @test convert(CAM16UCS, XYZ{Float32}(xyz)) ≈ ucs atol=1e-3
@@ -279,16 +283,16 @@ end
     @testset "sUCS <-> XYZ" begin
         xyz = XYZ(0.20654008, 0.12197225, 0.05136952)
         ucs = sUCS(42.62923653, 36.97646831, 14.12301358)
-        lch = LCHsucs(42.62923653, 40.42051103, 20.90415604)
+        lch = IChsUCS(42.62923653, 40.42051103, 20.90415604)
         @test convert(sUCS, xyz) ≈ ucs atol=1e-6
-        @test convert(LCHsucs, xyz) ≈ lch atol=1e-6
-        @test convert(LCHsucs, ucs) ≈ lch atol=1e-6
+        @test convert(IChsUCS, xyz) ≈ lch atol=1e-6
+        @test convert(IChsUCS, ucs) ≈ lch atol=1e-6
         @test convert(sUCS, lch) ≈ ucs atol=1e-6
         @test convert(XYZ, ucs) ≈ xyz atol=1e-6
         @test convert(XYZ, lch) ≈ xyz atol=1e-6
     end
 
-    @testset "$C edge cases" for C in (CAM16UCS, LCHcam16ucs, sUCS, LCHsucs)
+    @testset "$C edge cases" for C in (CAM16UCS, JMhCAM16UCS, sUCS, IChsUCS)
         @testset "$T" for T in (Float16, Float32, Float64)
             black = convert(C, RGB{T}(0, 0, 0))
             @test black === C{T}(0, 0, 0)
@@ -349,10 +353,10 @@ end
         sqrt(sqd(a.l, b.l, 100) + sqd(a.c, b.c, 100) + sqd(a.h, b.h, 360))/sqrt(3)
     end
     function diffnorm(a::T, b::T) where {T<:Union{CAM16UCS,sUCS}}
-        sqrt(sqd(a.l, b.l, 100) + sqd(a.a, b.a, 50) + sqd(a.b, b.b, 50))/sqrt(3)
+        sqrt(sqd(comp1(a), comp1(b), 100) + sqd(a.a, b.a, 50) + sqd(a.b, b.b, 50))/sqrt(3)
     end
-    function diffnorm(a::T, b::T) where {T<:Union{LCHcam16ucs,LCHsucs}}
-        sqrt(sqd(a.l, b.l, 100) + sqd(a.c, b.c, 50) + sqd(a.h, b.h, 360))/sqrt(3)
+    function diffnorm(a::T, b::T) where {T<:Union{JMhCAM16UCS,IChsUCS}}
+        sqrt(sqd(comp1(a), comp1(b), 100) + sqd(comp2(a), comp2(b), 50) + sqd(a.h, b.h, 360))/sqrt(3)
     end
     function diffnorm(a::T, b::T) where {T<:Oklch}
         sqrt(sqd(a.l, b.l, 1) + sqd(a.c, b.c, 0.4) + sqd(a.h, b.h, 360))/sqrt(3)

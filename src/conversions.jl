@@ -208,7 +208,7 @@ end
 # indirect conversion to RGB should be rejected.
 cnvt(::Type{CV}, c::Union{LMS, xyY}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
 cnvt(::Type{CV}, c::Union{Lab, Luv, Oklab, LCHab, LCHuv, Oklch}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
-cnvt(::Type{CV}, c::Union{CAM16UCS, LCHcam16ucs, sUCS, LCHsucs}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
+cnvt(::Type{CV}, c::Union{CAM16UCS, JMhCAM16UCS, sUCS, IChsUCS}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
 cnvt(::Type{CV}, c::Union{DIN99d, DIN99o, DIN99}) where {CV<:AbstractRGB} = cnvt(CV, cnvt(XYZ{eltype(c)}, c))
 @noinline function cnvt(::Type{CV}, @nospecialize(c::Color)) where {CV<:AbstractRGB}
     error("No conversion of ", c, " to ", CV, " has been defined")
@@ -421,7 +421,7 @@ cnvt(::Type{XYZ{T}}, c::Oklch) where {T} = cnvt(XYZ{T}, cnvt(Oklab{T}, c))
 function cnvt(::Type{XYZ{T}}, c::CAM16UCS) where T
     F = promote_type(T, eltype(c), Float32)
     vc = CAM16_VC
-    jp, ap, bp = F(c.l), F(c.a), F(c.b)
+    jp, ap, bp = F(c.j), F(c.a), F(c.b)
     jp <= zero(F) && return XYZ{T}(zero(T), zero(T), zero(T))
 
     # CAM16-UCS --> CAM16
@@ -450,15 +450,15 @@ function cnvt(::Type{XYZ{T}}, c::CAM16UCS) where T
     cam16_rgb_to_xyz(XYZ{T}, rgb)
 end
 
-cnvt(::Type{XYZ{T}}, c::LCHcam16ucs) where {T} = cnvt(XYZ{T}, cnvt(CAM16UCS{T}, c))
+cnvt(::Type{XYZ{T}}, c::JMhCAM16UCS) where {T} = cnvt(XYZ{T}, cnvt(CAM16UCS{T}, c))
 
 
 function cnvt(::Type{XYZ{T}}, c::sUCS) where T
-    lmsp = @mul3x3 LMS{T} M_SUCSLMSP2SUCS_INV c.l c.a c.b
+    lmsp = @mul3x3 LMS{T} M_SUCSLMSP2SUCS_INV c.i c.a c.b
     @mul3x3 XYZ{T} M_XYZ2SUCSLMS_INV spow(lmsp.l, 1 / 0.43) spow(lmsp.m, 1 / 0.43) spow(lmsp.s, 1 / 0.43)
 end
 
-cnvt(::Type{XYZ{T}}, c::LCHsucs) where {T} = cnvt(XYZ{T}, cnvt(sUCS{T}, c))
+cnvt(::Type{XYZ{T}}, c::IChsUCS) where {T} = cnvt(XYZ{T}, cnvt(sUCS{T}, c))
 
 
 cnvt(::Type{XYZ{T}}, c::Union{LCHab, DIN99, DIN99o}) where {T} = cnvt(XYZ{T}, cnvt(Lab{T}, c))
@@ -667,23 +667,37 @@ cnvt(::Type{Oklch{T}}, c::Color) where {T} = cnvt(Oklch{T}, convert(Oklab{T}, c)
 # Everything to CAM16UCS
 # ----------------------
 
-# CAM16 and CAM16-UCS as specified in Li et al. 2017 (https://doi.org/10.1002/col.22131)
+# CAM16-UCS as specified in Li et al. 2017 (https://doi.org/10.1002/col.22131), on
+# top of CIECAM16 as specified in CIE 248:2022. CIECAM16 differs from the CAM16 of
+# Li et al. only in the post-adaptation compression (see `cam16_compress`).
 const CAT16 = Mat3x3([ 0.401288 0.650173 -0.051461
                       -0.250268 1.204414  0.045854
                       -0.002079 0.048952  0.953127 ])
 
-# Post-adaptation compression and its inverse, without the offset of 0.1.
-# The input `v` is already scaled by the luminance level adaptation factor `F_L`.
+# Post-adaptation compression of CIECAM16 and its inverse, without the offset of
+# 0.1. The input `v` is already scaled by the luminance level adaptation factor
+# `F_L` (i.e. `v = F_L * q / 100` for the adapted response `q` in [0, 100]).
+# Unlike the sign-preserving power function of the original CAM16, it is linear
+# below `q = 0.26` (including negative responses) and above `q = 150`, which
+# keeps the conversions finite and invertible for all inputs.
+_cam16_f(v) = (p = v^0.42; 400p / (p + 27.13))
+_cam16_df(v) = (p = v^0.42; 400 * 27.13 * 0.42 * p / (v * (p + 27.13)^2))
+
 @inline function cam16_compress(v::F) where F
-    p = abs(v)^F(0.42)
-    copysign(400p / (p + F(27.13)), v)
+    vc = CAM16_VC
+    v < F(vc.v_lo) && return F(vc.k_lo) * v
+    v > F(vc.v_hi) && return muladd(F(vc.k_hi), v - F(vc.v_hi), F(vc.u_hi))
+    p = v^F(0.42)
+    400p / (p + F(27.13))
 end
-@inline function cam16_expand(v::F) where F
-    # The response never reaches 400. Limiting the response to half of it
-    # (> 9000 times as bright as the white) prevents imaginary colors from
-    # resulting in NaN or Inf.
-    u = min(abs(v), F(200))
-    copysign((F(27.13) * u / (400 - u))^F(1 / 0.42), v)
+@inline function cam16_expand(u::F) where F
+    vc = CAM16_VC
+    u < F(vc.u_lo) && return u / F(vc.k_lo)
+    # Limiting the result to the value that the power function reaches at half of
+    # its maximum response (> 9000 times as bright as the white) prevents
+    # imaginary colors from resulting in NaN or Inf.
+    u > F(vc.u_hi) && return min(muladd(u - F(vc.u_hi), F(1 / vc.k_hi), F(vc.v_hi)), F(27.13^(1 / 0.42)))
+    (F(27.13) * u / (400 - u))^F(1 / 0.42)
 end
 
 # eccentricity factor: (cos(h + 2) + 3.8) / 4
@@ -702,8 +716,12 @@ const CAM16_VC = let wp = WP_DEFAULT
     rgb_w = CAT16 * [wp.x, wp.y, wp.z]
     k4 = (1 / (5l_a + 1))^4
     f_l = k4 * l_a + 0.1 * (1 - k4)^2 * cbrt(5l_a) # luminance level adaptation factor
+    # CIECAM16 uses 100 instead of `Y_w`, which is the same for `wp.y == 1`.
     m = f_l .* (d * wp.y ./ rgb_w .+ (1 - d)) .* CAT16
-    ra_w, ga_w, ba_w = cam16_compress.(m * [wp.x, wp.y, wp.z])
+    v_lo, v_hi = f_l * 0.26 / 100, f_l * 150 / 100 # limits of the power function
+    rgb_aw = m * [wp.x, wp.y, wp.z]
+    all(v -> v_lo <= v <= v_hi, rgb_aw) || error("unexpected white point")
+    ra_w, ga_w, ba_w = _cam16_f.(rgb_aw)
     n_cb = 0.725 * y_b^-0.2 # chromatic induction factor
     (
         m = m, # XYZ --> adapted RGB, including the scaling by `f_l`
@@ -712,6 +730,8 @@ const CAM16_VC = let wp = WP_DEFAULT
         p1 = 50000 / 13 * n_c * n_cb,
         f_n = (1.64 - 0.29^y_b)^0.73,
         f_m = f_l^0.25,
+        v_lo = v_lo, u_lo = _cam16_f(v_lo), k_lo = _cam16_f(v_lo) / v_lo,
+        v_hi = v_hi, u_hi = _cam16_f(v_hi), k_hi = _cam16_df(v_hi),
     )
 end
 
@@ -748,21 +768,21 @@ function cnvt(::Type{CAM16UCS{T}}, c::XYZ) where T
     CAM16UCS{T}(jp, mp * cos_h, mp * sin_h)
 end
 
-function cnvt(::Type{CAM16UCS{T}}, c::LCHcam16ucs) where T
-    CAM16UCS{T}(c.l, polar_to_cartesian(c.c, c.h)...)
+function cnvt(::Type{CAM16UCS{T}}, c::JMhCAM16UCS) where T
+    CAM16UCS{T}(c.j, polar_to_cartesian(c.m, c.h)...)
 end
 
 cnvt(::Type{CAM16UCS{T}}, c::Color) where {T} = cnvt(CAM16UCS{T}, convert(XYZ{T}, c)::XYZ{T})
 
 
-# Everything to LCHcam16ucs
+# Everything to JMhCAM16UCS
 # -------------------------
 
-function cnvt(::Type{LCHcam16ucs{T}}, c::CAM16UCS) where T
-    LCHcam16ucs{T}(c.l, chroma(c), hue(c))
+function cnvt(::Type{JMhCAM16UCS{T}}, c::CAM16UCS) where T
+    JMhCAM16UCS{T}(c.j, hypot(c.a, c.b), hue(c))
 end
 
-cnvt(::Type{LCHcam16ucs{T}}, c::Color) where {T} = cnvt(LCHcam16ucs{T}, convert(CAM16UCS{T}, c)::CAM16UCS{T})
+cnvt(::Type{JMhCAM16UCS{T}}, c::Color) where {T} = cnvt(JMhCAM16UCS{T}, convert(CAM16UCS{T}, c)::CAM16UCS{T})
 
 
 # Everything to sUCS
@@ -787,22 +807,22 @@ function cnvt(::Type{sUCS{T}}, c::XYZ) where T
 end
 
 # Note that the chroma is not the radius in the a-b plane.
-function cnvt(::Type{sUCS{T}}, c::LCHsucs) where T
+function cnvt(::Type{sUCS{T}}, c::IChsUCS) where T
     r = expm1(oftype(c.c, 0.0252) * c.c) / oftype(c.c, 0.0447)
-    sUCS{T}(c.l, polar_to_cartesian(r, c.h)...)
+    sUCS{T}(c.i, polar_to_cartesian(r, c.h)...)
 end
 
 cnvt(::Type{sUCS{T}}, c::Color) where {T} = cnvt(sUCS{T}, convert(XYZ{T}, c)::XYZ{T})
 
 
-# Everything to LCHsucs
+# Everything to IChsUCS
 # ---------------------
 
-function cnvt(::Type{LCHsucs{T}}, c::sUCS) where T
-    LCHsucs{T}(c.l, chroma(c), hue(c))
+function cnvt(::Type{IChsUCS{T}}, c::sUCS) where T
+    IChsUCS{T}(c.i, chroma(c), hue(c))
 end
 
-cnvt(::Type{LCHsucs{T}}, c::Color) where {T} = cnvt(LCHsucs{T}, convert(sUCS{T}, c)::sUCS{T})
+cnvt(::Type{IChsUCS{T}}, c::Color) where {T} = cnvt(IChsUCS{T}, convert(sUCS{T}, c)::sUCS{T})
 
 
 # Everything to DIN99

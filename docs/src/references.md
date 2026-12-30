@@ -23,4 +23,6 @@ Functions in this library were mostly implemented according to:
 
 * Li, C., Li, Z., Wang, Z., Xu, Y., Luo, M. R., Cui, G., Melgosa, M., Brill, M. H., and Pointer, M. (2017). [Comprehensive color solutions: CAM16, CAT16, and CAM16-UCS](https://doi.org/10.1002/col.22131). Color Research & Application, 42(6), 703–718. doi:10.1002/col.22131
 
+* CIE (2022). [CIE 248:2022 The CIE 2016 Colour Appearance Model for Colour Management Systems: CIECAM16](https://doi.org/10.25039/TR.248.2022). Commission Internationale de l'Éclairage, Vienna. doi:10.25039/TR.248.2022
+
 * Li, M. and Luo, M. R. (2024). [Simple color appearance model (sCAM) based on simple uniform color space (sUCS)](https://doi.org/10.1364/OE.510196). Optics Express, 32(3), 3100. doi:10.1364/OE.510196
