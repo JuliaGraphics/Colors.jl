@@ -8,6 +8,7 @@ This package provides a wide array of functions for dealing with color.
 - `HSV`, `HSL`, `HSI`
 - `XYZ`, `xyY`, `LMS`
 - `Lab`, `Luv`, `LCHab`, `LCHuv`
+- `CAM16UCS`, `JMhCAM16UCS`, `sUCS`, `IChsUCS`
 - `DIN99`, `DIN99d`, `DIN99o`
 - `YIQ`, `YCbCr`
 - `Gray`, `Gray24`

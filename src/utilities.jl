@@ -87,6 +87,9 @@ end
     Float32(1 / muladd(r, e, r))
 end
 
+# sign-preserving power
+spow(x, p) = copysign(abs(x)^oftype(x, p), x)
+
 pow3_4(x) = (y = @fastmath(sqrt(x)); y*@fastmath(sqrt(y))) # x^(3/4)
 
 # `pow5_12` is used for `from_linear` of sRGB and Gamma 2.4 transfer functions.
@@ -187,10 +190,12 @@ atan360(y, x) = (a = atand(y, x); signbit(a) ? oftype(a, a + 360) : a)
     return dd
 end
 
-# override only the `Lab`, `Luv`, and `Oklab` versions just for now
+# override only the versions for Lab-like colors just for now
 @inline ColorTypes.hue(c::Lab) = atan360(c.b, c.a)
 @inline ColorTypes.hue(c::Luv) = atan360(c.v, c.u)
 @inline ColorTypes.hue(c::Oklab) = atan360(c.b, c.a)
+@inline ColorTypes.hue(c::CAM16UCS) = atan360(c.b, c.a)
+@inline ColorTypes.hue(c::sUCS) = atan360(c.b, c.a)
 
 @inline function sin_kernel(x::Float64)
     x * @evalpoly(x^2,
@@ -377,12 +382,12 @@ hue, in degrees, in [0, 360]. The normalization is essentially equivalent to
 normalize_hue(c::C) where {C <: Union{HSV, HSL, HSI}} = C(normalize_hue(c.h), c.s, comp3(c))
 normalize_hue(c::C) where {Cb <: Union{HSV, HSL, HSI}, C <: Union{AlphaColor{Cb}, ColorAlpha{Cb}}} =
     C(normalize_hue(c.h), c.s, comp3(c), alpha(c))
-normalize_hue(c::C) where C <: Union{LCHab, LCHuv, Oklch} = C(c.l, c.c, normalize_hue(c.h))
-normalize_hue(c::C) where {Cb <: Union{LCHab, LCHuv, Oklch}, C <: Union{AlphaColor{Cb}, ColorAlpha{Cb}}} =
-    C(c.l, c.c, normalize_hue(c.h), c.alpha)
+normalize_hue(c::C) where C <: Union{LCHab, LCHuv, Oklch, JMhCAM16UCS, IChsUCS} = C(comp1(c), comp2(c), normalize_hue(c.h))
+normalize_hue(c::C) where {Cb <: Union{LCHab, LCHuv, Oklch, JMhCAM16UCS, IChsUCS}, C <: Union{AlphaColor{Cb}, ColorAlpha{Cb}}} =
+    C(comp1(c), comp2(c), normalize_hue(c.h), c.alpha)
 
 _may_normalize_hue(c::Colorant) = c
-function _may_normalize_hue(c::C) where {Cb <: Union{HSV, HSL, HSI, LCHab, LCHuv, Oklch},
+function _may_normalize_hue(c::C) where {Cb <: Union{HSV, HSL, HSI, LCHab, LCHuv, Oklch, JMhCAM16UCS, IChsUCS},
                                          C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
     return normalize_hue(c)
 end
@@ -403,6 +408,12 @@ type and version.
 """
 mean_hue(a, b) = _mean_hue(promote(a, b)...)
 
+# The radius in the a-b plane, i.e. the chroma except for CAM16-UCS, whose radius
+# is the colorfulness M' (for which `ColorTypes.chroma` is not defined).
+_radius(c) = chroma(c)
+_radius(c::Union{C, AlphaColor{C}, ColorAlpha{C}}) where {C <: CAM16UCS} = hypot(c.a, c.b)
+_radius(c::Union{C, AlphaColor{C}, ColorAlpha{C}}) where {C <: JMhCAM16UCS} = c.m
+
 _mean_hue(a, b) = error("input arguments to `mean_hue` could not promote to valid input types")
 function _mean_hue(h1::T, h2::T) where {T <: Real}
     @fastmath hmin, hmax = minmax(h1, h2)
@@ -411,10 +422,10 @@ function _mean_hue(h1::T, h2::T) where {T <: Real}
     mh = muladd(F(0.5), d, hmin)
     return mh < 0 ? mh + 360 : mh
 end
-@inline function _mean_hue(a::C, b::C) where {Cb <: Union{Lab, Luv, Oklab},
+@inline function _mean_hue(a::C, b::C) where {Cb <: Union{Lab, Luv, Oklab, CAM16UCS},
                                      C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
     a1, b1, a2, b2 = comp2(a), comp3(a), comp2(b), comp3(b)
-    c1, c2 = chroma(a), chroma(b)
+    c1, c2 = _radius(a), _radius(b)
     k1 = c1 == zero(c1) ? oneunit(c1) : c1
     k2 = c2 == zero(c2) ? oneunit(c2) : c2
     dp = muladd(a1, a2, b1 * b2) # dot product
@@ -431,9 +442,14 @@ end
     mb = muladd(k2, b1, k1 * b2)
     hue(Cb(zero(ma), ma, mb))
 end
-function _mean_hue(a::C, b::C) where {Cb <: Union{LCHab, LCHuv, Oklch},
+function _mean_hue(a::C, b::C) where {Cb <: Union{LCHab, LCHuv, Oklch, JMhCAM16UCS, IChsUCS},
                                      C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
-    _mean_hue(a.c == 0 ? b.h : a.h, b.c == 0 ? a.h : b.h)
+    _mean_hue(comp2(a) == 0 ? b.h : a.h, comp2(b) == 0 ? a.h : b.h)
+end
+# The chroma of `sUCS` is not the radius in the a-b plane, so use the polar form.
+function _mean_hue(a::C, b::C) where {T, Cb <: sUCS{T},
+                                      C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
+    _mean_hue(convert(IChsUCS{T}, a), convert(IChsUCS{T}, b))
 end
 function _mean_hue(a::C, b::C) where {Cb <: Union{HSV, HSL, HSI},
                                      C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
@@ -444,10 +460,10 @@ _delta_h_th(T) = zero(T)
 _delta_h_th(::Type{Float32}) = 0.1f0
 _delta_h_th(::Type{Float64}) = 6.5e-3
 
-function delta_h(a::C, b::C) where {Cb <: Union{Lab, Luv, Oklab},
+function delta_h(a::C, b::C) where {Cb <: Union{Lab, Luv, Oklab, CAM16UCS},
                                     C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
     a1, b1, a2, b2 = comp2(a), comp3(a), comp2(b), comp3(b)
-    c1, c2 = chroma(a), chroma(b)
+    c1, c2 = _radius(a), _radius(b)
     dp = muladd(a1, a2, b1 * b2) # dot product
     dt = b1 * a2 - a1 * b2
     if _delta_h_th(typeof(dp)) * dp <= abs(dt)
@@ -467,22 +483,27 @@ function delta_h(a::C, b::C) where {Cb <: Union{Lab, Luv, Oklab},
         return @fastmath sqrt(c1 * c2) * sn
     end
 end
-function delta_h(a::C, b::C) where {Cb <: Union{LCHab, LCHuv, Oklch},
+function delta_h(a::C, b::C) where {Cb <: Union{LCHab, LCHuv, Oklch, JMhCAM16UCS, IChsUCS},
                                     C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
     dh0 = hue(a) - hue(b)
     sh = muladd(dh0, oftype(dh0, 1 / 360), oftype(dh0, 0.5))
     d =  @fastmath sh - floor(sh) - oftype(sh, 0.5)
-    2 * sqrt(chroma(a) * chroma(b)) * sinpi(d)
+    2 * sqrt(_radius(a) * _radius(b)) * sinpi(d)
+end
+# The chroma of `sUCS` is not the radius in the a-b plane, so use the polar form.
+function delta_h(a::C, b::C) where {T, Cb <: sUCS{T},
+                                    C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
+    delta_h(convert(IChsUCS{T}, a), convert(IChsUCS{T}, b))
 end
 delta_h(a, b) = delta_h(promote(a, b)...)
 
-@inline function delta_c(a::C, b::C) where {Cb <: Union{Lab{Float32}, Luv{Float32}, Oklab{Float32}},
+@inline function delta_c(a::C, b::C) where {Cb <: Union{Lab{Float32}, Luv{Float32}, Oklab{Float32}, CAM16UCS{Float32}},
                                     C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
     n1, m1 = @fastmath minmax(comp2(a)^2, comp3(a)^2)
     n2, m2 = @fastmath minmax(comp2(b)^2, comp3(b)^2)
-    ((m1 - m2) + (n1 - n2)) / @fastmath(max(chroma(a) + chroma(b), floatmin(Float32)))
+    ((m1 - m2) + (n1 - n2)) / @fastmath(max(_radius(a) + _radius(b), floatmin(Float32)))
 end
-delta_c(a, b) = chroma(a) - chroma(b)
+delta_c(a, b) = _radius(a) - _radius(b)
 
 """
     weighted_color_mean(w1, c1, c2)
@@ -491,7 +512,7 @@ Returns the color `w1*c1 + (1-w1)*c2` that is the weighted mean of `c1` and
 `c2`, where `c1` has a weight 0 ≤ `w1` ≤ 1.
 """
 weighted_color_mean(w1::Real, c1::Colorant, c2::Colorant) = _weighted_color_mean(w1, c1, c2)
-function weighted_color_mean(w1::Real, c1::C, c2::C) where {Cb <: Union{HSV, HSL, HSI, LCHab, LCHuv, Oklch},
+function weighted_color_mean(w1::Real, c1::C, c2::C) where {Cb <: Union{HSV, HSL, HSI, LCHab, LCHuv, Oklch, JMhCAM16UCS, IChsUCS},
                                                             C <: Union{Cb, AlphaColor{Cb}, ColorAlpha{Cb}}}
     normalize_hue(_weighted_color_mean(w1, c1, c2))
 end

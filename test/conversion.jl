@@ -262,6 +262,55 @@ end
         @test convert(RGB, Oklch{Float32}(0.55, 0.15, 345)) ≈ RGB{Float32}(0.67293, 0.27791, 0.52280) rtol=2e-2
     end
 
+    # Reference values computed with Colour 0.4.7 (https://www.colour-science.org/),
+    # i.e. `XYZ_to_CIECAM16` and `JMh_CAM16_to_CAM16UCS`,
+    # with the viewing conditions for sRGB and the D65 whitepoint of `Colors.WP_D65`
+    @testset "CAM16UCS <-> XYZ" begin
+        for (xyz, ucs) in (
+                (XYZ(0.20654008, 0.12197225, 0.05136952), CAM16UCS(46.06573617, 31.02084967, 10.95700456)),
+                (Colors.WP_D65,                           CAM16UCS(100.00000000, -1.89756156, -1.07281727)),
+                # near black, where CIECAM16 differs from the original CAM16
+                # (the latter gives CAM16UCS(4.70011589, 5.88384129, 2.24313931))
+                (XYZ(0.002, 0.0015, 0.001),               CAM16UCS(  3.27399651, 10.40409803,  3.47186026)))
+            @test convert(CAM16UCS, xyz) ≈ ucs atol=1e-6
+            @test convert(XYZ, ucs) ≈ xyz atol=1e-6
+            @test convert(CAM16UCS, XYZ{Float32}(xyz)) ≈ ucs atol=1e-3
+            @test convert(XYZ, CAM16UCS{Float32}(ucs)) ≈ xyz atol=1e-5
+        end
+    end
+
+    # The examples in the documentation of Colour
+    @testset "sUCS <-> XYZ" begin
+        xyz = XYZ(0.20654008, 0.12197225, 0.05136952)
+        ucs = sUCS(42.62923653, 36.97646831, 14.12301358)
+        lch = IChsUCS(42.62923653, 40.42051103, 20.90415604)
+        @test convert(sUCS, xyz) ≈ ucs atol=1e-6
+        @test convert(IChsUCS, xyz) ≈ lch atol=1e-6
+        @test convert(IChsUCS, ucs) ≈ lch atol=1e-6
+        @test convert(sUCS, lch) ≈ ucs atol=1e-6
+        @test convert(XYZ, ucs) ≈ xyz atol=1e-6
+        @test convert(XYZ, lch) ≈ xyz atol=1e-6
+    end
+
+    @testset "$C edge cases" for C in (CAM16UCS, JMhCAM16UCS, sUCS, IChsUCS)
+        @testset "$T" for T in (Float16, Float32, Float64)
+            black = convert(C, RGB{T}(0, 0, 0))
+            @test black === C{T}(0, 0, 0)
+            @test convert(RGB, black) === RGB{T}(0, 0, 0)
+            c = RGB{T}(0.1, 0.5, 0.8)
+            @test convert(RGB, @inferred(convert(C, c))) ≈ c atol=8sqrt(eps(T))
+            @test @inferred(convert(RGB, convert(C, c))) isa RGB{T}
+            # imaginary or far out-of-gamut colors should not result in NaN
+            for l in (-10, 0, 1e-3, 5, 50, 100, 120), c2 in (0, 50, 200), c3 in (0, 90, 200, 300)
+                rgb = convert(RGB{N0f8}, C{T}(l, c2, c3))
+                @test rgb isa RGB{N0f8}
+            end
+            for xyz in (XYZ{T}(1, 0, 0), XYZ{T}(0, 1, 0), XYZ{T}(0, 0, 1))
+                @test all(isfinite, (c = convert(C, xyz); (comp1(c), comp2(c), comp3(c))))
+            end
+        end
+    end
+
     @testset "custom types" begin
         # issue #465
         @test_throws ErrorException convert(RGB,   C3{Float32}(1, 2, 3))
@@ -302,6 +351,12 @@ end
     end
     function diffnorm(a::T, b::T) where {T<:Union{LCHab,LCHuv}}
         sqrt(sqd(a.l, b.l, 100) + sqd(a.c, b.c, 100) + sqd(a.h, b.h, 360))/sqrt(3)
+    end
+    function diffnorm(a::T, b::T) where {T<:Union{CAM16UCS,sUCS}}
+        sqrt(sqd(comp1(a), comp1(b), 100) + sqd(a.a, b.a, 50) + sqd(a.b, b.b, 50))/sqrt(3)
+    end
+    function diffnorm(a::T, b::T) where {T<:Union{JMhCAM16UCS,IChsUCS}}
+        sqrt(sqd(comp1(a), comp1(b), 100) + sqd(comp2(a), comp2(b), 50) + sqd(a.h, b.h, 360))/sqrt(3)
     end
     function diffnorm(a::T, b::T) where {T<:Oklch}
         sqrt(sqd(a.l, b.l, 1) + sqd(a.c, b.c, 0.4) + sqd(a.h, b.h, 360))/sqrt(3)

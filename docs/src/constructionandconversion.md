@@ -41,6 +41,20 @@ CrossSectionalCharts.crosssection(Oklab) # hide
 ```@example cross
 CrossSectionalCharts.crosssection(Oklch) # hide
 ```
+- `CAM16UCS`, `JMhCAM16UCS` and their transparent variants
+```@example cross
+CrossSectionalCharts.crosssection(CAM16UCS) # hide
+```
+```@example cross
+CrossSectionalCharts.crosssection(JMhCAM16UCS) # hide
+```
+- `sUCS`, `IChsUCS` and their transparent variants
+```@example cross
+CrossSectionalCharts.crosssection(sUCS) # hide
+```
+```@example cross
+CrossSectionalCharts.crosssection(IChsUCS) # hide
+```
 - `DIN99`, `DIN99d`, `DIN99o` and all 6 transparent variants
 
 - Storage formats `YIQ`, `YCbCr` and their transparent variants
@@ -145,6 +159,12 @@ RGB{N0f8}(0.502, 0.251, 0.749)
 ```
 
 Depending on the source and destination colorspace, this may not be perfectly lossless.
+
+!!! note
+    `CAM16UCS` applies the CAM16-UCS formulas of Li et al. (2017), not the
+    version of CAM16 standardized in CIECAM16 (CIE 248:2022). Both colorspaces
+    closely agree, except for very dark and very light colors, where they give
+    slightly different values.
 
 ## Transparent - Opaque Conversions
 
